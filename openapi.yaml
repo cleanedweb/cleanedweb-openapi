@@ -1685,6 +1685,12 @@ components:
           type: string
         domain:
           type: string
+          description: The host the API's collection is read from. It can differ from the host a customer types, for example a country subdomain (`au.seek.com`) against a country domain (`www.seek.com.au`); see `aliases`.
+        aliases:
+          type: array
+          description: Other hosts of the same site, for example the host the API was built from. Optional; absent on APIs that predate it. Clients should match a typed site against `domain` and every alias, on host boundaries.
+          items:
+            type: string
         description:
           type: string
         icon_url:
@@ -2350,7 +2356,10 @@ components:
           additionalProperties: true
         openapi:
           type: object
-          description: An OpenAPI document for this version's run request and records.
+          description: |
+            An OpenAPI document for this version's run request and records. Its `x-cleanedweb-contract` object names the
+            record identity as `record_identity_path` (one field) or `record_identity_paths` (several), when the source
+            has one; clients use it to tell records apart across runs.
           additionalProperties: true
         request:
           type: object
