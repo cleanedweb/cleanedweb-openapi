@@ -1,4 +1,8 @@
+<p align="center"><img src="https://cleanedweb.com/assets/logo.png" width="72" alt="CleanedWeb"></p>
+
 # cleanedweb-openapi
+
+[![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-6ba539)](https://github.com/cleanedweb/cleanedweb-openapi) [![CI](https://github.com/cleanedweb/cleanedweb-openapi/actions/workflows/ci.yml/badge.svg)](https://github.com/cleanedweb/cleanedweb-openapi/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/cleanedweb/cleanedweb-openapi/blob/main/LICENSE)
 
 The OpenAPI 3.1 description of the public [CleanedWeb](https://cleanedweb.com/?utm_source=github&utm_medium=cleanedweb-openapi)
 API, and the language-neutral conformance cases every CleanedWeb SDK runs in CI. CleanedWeb turns public website
