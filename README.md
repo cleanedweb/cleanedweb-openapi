@@ -4,9 +4,16 @@
 
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1-6ba539)](https://github.com/cleanedweb/cleanedweb-openapi) [![CI](https://github.com/cleanedweb/cleanedweb-openapi/actions/workflows/ci.yml/badge.svg)](https://github.com/cleanedweb/cleanedweb-openapi/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/cleanedweb/cleanedweb-openapi/blob/main/LICENSE)
 
-The OpenAPI 3.1 description of the public [CleanedWeb](https://cleanedweb.com/?utm_source=github&utm_medium=cleanedweb-openapi)
-API, and the language-neutral conformance cases every CleanedWeb SDK runs in CI. CleanedWeb turns public website
-collections (listings, products, jobs, articles, profiles) into maintained REST APIs that return structured records.
+**Scrapers break whenever a site changes its pages.** CleanedWeb is a catalog of maintained REST APIs
+for public websites (listings, products, jobs, articles, profiles): you call an API and get structured
+records with known fields. When a site changes, CleanedWeb rebuilds its API.
+
+This repo holds the OpenAPI 3.1 description of the public [CleanedWeb](https://cleanedweb.com/?utm_source=github&utm_medium=cleanedweb-openapi)
+API, and the language-neutral conformance cases every CleanedWeb SDK runs in CI.
+
+- Generate a client in any language with any OpenAPI 3.1 tool.
+- One page sums up the contract: auth scopes, idempotency, retries and pagination.
+- The same conformance cases run in the Python, JavaScript and Go SDKs.
 
 SDKs: [cleanedweb-go](https://github.com/cleanedweb/cleanedweb-go),
 [cleanedweb-python](https://github.com/cleanedweb/cleanedweb-python), [cleanedweb-js](https://github.com/cleanedweb/cleanedweb-js).
