@@ -81,6 +81,17 @@ python scripts/check_drift.py --engine-dir ../cleanedweb-com --strict --write-sn
 Change `openapi.yaml` and the cases together, keep `operationId`s stable (SDK method names derive from them) and add
 a case for new behaviour. Record disagreements with the docs or the engine in `FINDINGS.md`.
 
+## Popular catalog APIs
+
+- [Steam Most Played Games API](https://cleanedweb.com/catalog/steam-most-played-games-api/?utm_source=github&utm_medium=cleanedweb-openapi): top Steam games by current players
+- [Steam Game Reviews API](https://cleanedweb.com/catalog/steam-game-reviews-api/?utm_source=github&utm_medium=cleanedweb-openapi): reviews of a game with playtime and votes
+- [GitHub Topic Repositories API](https://cleanedweb.com/catalog/github-topics-repositories-api/?utm_source=github&utm_medium=cleanedweb-openapi): public repositories under a topic
+- [Y Combinator Startup Jobs API](https://cleanedweb.com/catalog/y-combinator-startup-jobs-api/?utm_source=github&utm_medium=cleanedweb-openapi): startup jobs with batch and salary range
+- [Craigslist Job Listings API](https://cleanedweb.com/catalog/craigslist-job-listings-api/?utm_source=github&utm_medium=cleanedweb-openapi): local job posts by city and keyword
+- [Reddit Subreddit Posts API](https://cleanedweb.com/catalog/reddit-subreddit-posts-api/?utm_source=github&utm_medium=cleanedweb-openapi): posts of a public subreddit
+- [Docker Hub Images API](https://cleanedweb.com/catalog/docker-hub-images-api/?utm_source=github&utm_medium=cleanedweb-openapi): image search with pulls and stars
+- [Browse the whole catalog](https://cleanedweb.com/catalog/?utm_source=github&utm_medium=cleanedweb-openapi)
+
 ## License
 
 MIT. See [LICENSE](LICENSE). [CleanedWeb](https://cleanedweb.com/?utm_source=github&utm_medium=cleanedweb-openapi) ·
