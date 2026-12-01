@@ -25,7 +25,7 @@ SDKs: [cleanedweb-go](https://github.com/cleanedweb/cleanedweb-go),
 
 | Path | What |
 | --- | --- |
-| [`openapi.yaml`](openapi.yaml) | The curated customer-facing contract: public catalog, catalog runs, runs, source APIs, schedules. Admin, control, pipeline and builder routes are not in it. |
+| [`openapi.yaml`](openapi.yaml) | The curated customer-facing contract: public catalog, catalog runs, runs, source APIs, schedules and building an API from a URL (previews, builds). Admin, control and pipeline routes are not in it. |
 | [`tests/cases/*.json`](tests) | Conformance cases as data: request, mocked responses, expected SDK outcome. Each SDK runs them. See [`tests/README.md`](tests/README.md). |
 | [`scripts/validate_conformance.py`](scripts/validate_conformance.py) | Checks every case against `openapi.yaml` (routes, statuses, request and response bodies). |
 | [`scripts/check_drift.py`](scripts/check_drift.py) | Diffs the curated paths and methods against the engine's FastAPI document, built from an engine checkout (the API origin no longer serves it). |
@@ -36,6 +36,7 @@ SDKs: [cleanedweb-go](https://github.com/cleanedweb/cleanedweb-go),
 Every `/v1/` route is served by **`https://api.cleanedweb.com`**. Run requests sent to `broker.cleanedweb.com`
 do not work: that host is the acquisition broker, has no run routes and refuses customer keys. No-key catalog reads are
 also served on `https://app.cleanedweb.com/api/catalog/` and, as static files, on `https://cleanedweb.com/catalog/`.
+The build-an-API routes (`/api/builder/previews`, `/api/builder/builds`) are served by **`https://app.cleanedweb.com`** and take a key with the creation scopes `discover` and `build`.
 `openapi.yaml` marks these on the paths that use them.
 
 ## Contract in one page

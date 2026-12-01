@@ -5,8 +5,8 @@ info:
   summary: Run maintained web data APIs, read their records and recover safely.
   description: |
     CleanedWeb turns collections of public websites into maintained REST APIs. This document describes
-    the customer-facing surface only: the published catalog, runs, schedules and the source APIs of your
-    own workspace. Builder, admin, control and pipeline routes are not part of it.
+    the customer-facing surface only: the published catalog, runs, schedules, the source APIs of your
+    own workspace and the routes that build an API from a URL. Admin, control and pipeline routes are not part of it.
 
     See `FINDINGS.md` for every
     place where the documentation, the engine and the live service disagree.
@@ -16,7 +16,7 @@ info:
     | Origin | Serves |
     | --- | --- |
     | `https://api.cleanedweb.com` | Every `/v1/` route below: catalog reads, runs, results, schedules and source APIs. This is the one origin an SDK needs. |
-    | `https://app.cleanedweb.com` | The console's no-key catalog reads under `/api/catalog/`. Same data as the catalog routes on the API origin. |
+    | `https://app.cleanedweb.com` | The console's no-key catalog reads under `/api/catalog/` (same data as the catalog routes on the API origin), and the build-an-API routes under `/api/builder/`, which take a key with the creation scopes. |
     | `https://cleanedweb.com` | Static machine files of the catalog site (`/catalog/index.json`, `/catalog/{slug}/contract.json`). |
 
     `https://broker.cleanedweb.com` is the acquisition broker, not the customer API. It has no `/v1/runs` or
@@ -31,6 +31,13 @@ info:
     | `read` | Source connection details, versions and contracts, schedules (list, get), catalog result recovery and filters. |
     | `run` | Start runs, read runs, items and abort, create, pause, resume and delete schedules, read a catalog run's result by key. |
     | `results` | Read run results (`/v1/runs/{run_id}/result`, `/v1/sources/{source_id}/runs/{run_id}`) and run lists. |
+    | `discover` | Creation scope: start and read previews (`/api/builder/previews`). Needed with `build` to start a build. |
+    | `build` | Creation scope: read build jobs and their results (`/api/builder/builds`), and, with `discover`, start the build of a preview. |
+
+    The creation scopes belong to a key made with the console's "Create APIs" option, which can also carry `run` to
+    run what it builds. A key without the scope a build-an-API route needs answers `403` `api_key_scope_required`;
+    `detail` names `required_scopes` and `granted_scopes`. An operation that needs every listed scope says so in
+    `x-scopes-all-of`.
 
     Each operation lists the scopes that open it in `x-scopes-any-of`. A key without the scope answers `403`.
     Catalog reads (list, get, contract) need no key.
@@ -71,6 +78,8 @@ tags:
     description: The private APIs of your own workspace.
   - name: Schedules
     description: Recurring catalog or source runs.
+  - name: Build an API
+    description: Turn a public URL into an API of your own (previews, builds). Served by the console origin; needs a key with the creation scopes.
   - name: Catalog site
     description: Static machine files of the catalog site, no key.
 security:
@@ -1138,6 +1147,308 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/builder/previews:
+    servers:
+      - url: https://app.cleanedweb.com
+        description: Console origin, the build-an-API routes
+    post:
+      operationId: createPreview
+      tags: [Build an API]
+      summary: Start building an API from a URL (inspect the page)
+      description: |
+        Starts the inspection of a public page: the first step of turning a URL into an API of your own. The answer is
+        a draft; read it with `getPreview` until `inspection.status` ends, then start the build with `createBuild`.
+        A workspace with free capacity is answered `201` with the finished inspection or the draft still inspecting;
+        a workspace over its limit of simultaneous inspections waits in a queue and is answered `202` with its place
+        (`queue_position`).
+
+        Needs a key with the creation scope `discover` (the console's "Create APIs" key option). Previews are limited
+        per hour per workspace and per network: past the limit the answer is `429` `preview_limit` with `Retry-After`;
+        nothing was created, so send the same request again after the wait.
+        The key is sent to this origin (`https://app.cleanedweb.com`), not the API origin.
+      x-scopes-any-of: [discover]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuilderPreviewRequest'
+            example:
+              url: https://example.com/careers
+              want: open jobs
+      responses:
+        '201':
+          description: The draft, with its inspection.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderDraft'
+              example:
+                draft_id: Zk3pQ0m8s7R1xv2YtB9wLq4N
+                state: inspected
+                url: https://example.com/careers
+                inspection:
+                  status: ready
+                job_id: null
+        '202':
+          description: The preview waits in the workspace's queue. Read the draft until it leaves the queue.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderDraft'
+              example:
+                draft_id: Zk3pQ0m8s7R1xv2YtB9wLq4N
+                state: inspecting
+                url: https://example.com/careers
+                queue_state: queued
+                queue_position: 2
+                estimated_start_seconds: 40
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/BuilderForbidden'
+        '422':
+          $ref: '#/components/responses/BuilderUnprocessable'
+        '429':
+          $ref: '#/components/responses/PreviewLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/builder/previews/{draft_id}:
+    servers:
+      - url: https://app.cleanedweb.com
+        description: Console origin, the build-an-API routes
+    get:
+      operationId: getPreview
+      tags: [Build an API]
+      summary: Read a preview
+      description: |
+        The draft: its inspection (`inspection.status`), the build job once one was started (`job_id`) and a typed
+        `failure` when the inspection or the creation stopped. With `wait` the server holds the read and answers early
+        when the inspection status, the job, the failure or the queue place changes.
+
+        `inspection.status` is still in progress while `queued`, `running` or `inspecting`. It ends as `ready` (one
+        buildable collection), `suggested` or `unresolved` (the page offers several; `createBuild` takes the router's
+        choice), or `unsupported`, `needs_scope` or `failed` (the page cannot be built). A draft expires: `410`
+        `preview_expired`.
+      x-scopes-any-of: [discover]
+      parameters:
+        - $ref: '#/components/parameters/DraftId'
+        - $ref: '#/components/parameters/Wait'
+      responses:
+        '200':
+          description: The draft.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderDraft'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/BuilderForbidden'
+        '404':
+          $ref: '#/components/responses/BuilderNotFound'
+        '410':
+          $ref: '#/components/responses/PreviewExpired'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/builder/previews/{draft_id}/create:
+    servers:
+      - url: https://app.cleanedweb.com
+        description: Console origin, the build-an-API routes
+    post:
+      operationId: createBuild
+      tags: [Build an API]
+      summary: Build the API of a preview
+      description: |
+        Starts the build with the router's choice: every field the inspection observed. Send an empty body or `{}`.
+        The answer is `202` `{"state": "running"}` while the creation runs, or `200` `{"state": "started", "job_id": ...}`
+        when the draft already has its build job (a repeat of this call never starts a second build). Read
+        `getBuildStart` until it names a `job_id`, then follow the job with `getBuild`.
+
+        Needs a key with both creation scopes, `discover` and `build`. A draft whose inspection offers nothing the
+        router can build answers `422` `automatic_build_unavailable`.
+      x-scopes-all-of: [discover, build]
+      parameters:
+        - $ref: '#/components/parameters/DraftId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              maxProperties: 0
+            example: {}
+      responses:
+        '200':
+          description: The draft already has its build job.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderCreateStatus'
+              example:
+                state: started
+                job_id: b7c1d2e3f4a5968778695a4b3c2d1e0f
+        '202':
+          description: 'The creation is running (or another process of the service runs it). Not an error: read `getBuildStart`.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderCreateStatus'
+              example:
+                state: running
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/BuilderForbidden'
+        '404':
+          $ref: '#/components/responses/BuilderNotFound'
+        '410':
+          $ref: '#/components/responses/PreviewExpired'
+        '422':
+          $ref: '#/components/responses/BuilderUnprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    get:
+      operationId: getBuildStart
+      tags: [Build an API]
+      summary: Read whether the build of a preview has started
+      description: |
+        Where the creation of this draft stands. `state` is `queued` (with `queue_position` and
+        `estimated_start_seconds`), `running`, `started`, `needs_decision` (the creation stopped on a requirement it
+        could not meet) or `idle` (nothing is running: the draft's `job_id` or `failure`, read with `getPreview`, says
+        why; a refusal may ride as `refused`). `job_id` names the build job once there is one. With `wait` the server
+        holds the read and answers early when the state or the queue place changes. This read never starts a build.
+      x-scopes-all-of: [discover, build]
+      parameters:
+        - $ref: '#/components/parameters/DraftId'
+        - $ref: '#/components/parameters/Wait'
+      responses:
+        '200':
+          description: The creation status.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderCreateStatus'
+              example:
+                state: queued
+                queue_position: 1
+                estimated_start_seconds: 20
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/BuilderForbidden'
+        '404':
+          $ref: '#/components/responses/BuilderNotFound'
+        '410':
+          $ref: '#/components/responses/PreviewExpired'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/builder/builds/{job_id}:
+    servers:
+      - url: https://app.cleanedweb.com
+        description: Console origin, the build-an-API routes
+    get:
+      operationId: getBuild
+      tags: [Build an API]
+      summary: Read a build job
+      description: |
+        One read of a build job. `state` is `queued`, `running`, `succeeded`, `failed` or `cancelled`; the last three
+        are final. A job that ended `failed` or `cancelled` is a `200`, with the typed `failure` and `error_code`. A
+        `succeeded` job names its `source_id` and `definition_version`: read the contract with `getBuildResult`, then
+        run the API with `/v1/sources/{source_id}/run` on the API origin. With `wait` the server holds the read and
+        answers early when the state or the queue place changes. Needs a key with the creation scope `build`.
+      x-scopes-any-of: [build]
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - $ref: '#/components/parameters/Wait'
+      responses:
+        '200':
+          description: The build job.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderBuild'
+              example:
+                job_id: b7c1d2e3f4a5968778695a4b3c2d1e0f
+                state: running
+                source_id: null
+                definition_version: null
+                error_code: null
+                progress:
+                  stage: reading_pages
+                  worker_status: active
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/BuilderForbidden'
+        '404':
+          $ref: '#/components/responses/BuilderNotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/builder/builds/{job_id}/result:
+    servers:
+      - url: https://app.cleanedweb.com
+        description: Console origin, the build-an-API routes
+    get:
+      operationId: getBuildResult
+      tags: [Build an API]
+      summary: Read the API a build made
+      description: |
+        The contract of the built API: its `source_id`, `version`, record `schema`, `fields`, `example` records and
+        endpoints. Only a `succeeded` job has one; any other state answers `409`. Needs a key with the creation scope
+        `build`.
+      x-scopes-any-of: [build]
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: The built API's contract.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderBuildResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/BuilderForbidden'
+        '404':
+          $ref: '#/components/responses/BuilderNotFound'
+        '409':
+          description: The job has not succeeded, so there is no validated definition (`Build has no validated definition`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                detail: Build has no validated definition
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/catalog/apis:
     servers:
       - url: https://app.cleanedweb.com
@@ -1263,8 +1574,9 @@ components:
       type: http
       scheme: bearer
       description: |
-        An account API key. Keep it on your server. Send it only to the API origin. Scopes: `read`, `run`,
-        `results`; each operation lists what opens it in `x-scopes-any-of`.
+        An account API key. Keep it on your server. Send it only to the origin the operation names: the API origin,
+        or the console origin for the build-an-API routes. Scopes: `read`, `run`, `results` and the creation scopes
+        `discover` and `build`; each operation lists what opens it in `x-scopes-any-of` or `x-scopes-all-of`.
   parameters:
     ApiId:
       name: api_id
@@ -1378,6 +1690,33 @@ components:
         type: string
         enum: ['true', 'false']
         default: 'false'
+    DraftId:
+      name: draft_id
+      in: path
+      required: true
+      description: The preview's `draft_id`, from `createPreview`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,64}$'
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      description: The build job's `job_id`, from `getBuildStart`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,64}$'
+    Wait:
+      name: wait
+      in: query
+      required: false
+      description: |
+        Seconds the server may hold the read, at most 60. It answers as soon as the state or the queue place changes,
+        or when the time is up with the unchanged state. Absent or not a positive number: answer now.
+      schema:
+        type: number
+        exclusiveMinimum: 0
+        maximum: 60
   headers:
     Location:
       description: Where to read the run or schedule. Relative to the origin that answered (`/v1/runs/{run_id}`).
@@ -1563,6 +1902,77 @@ components:
               code: engine_request_limited
               message: Request limit exceeded
               retry_after_seconds: 12
+    BuilderForbidden:
+      description: |
+        `api_key_scope_required`: the key lacks a creation scope the route needs. `detail.required_scope` and
+        `detail.required_scopes` name it and `detail.granted_scopes` lists what the key has. Also `api_key_owner_inactive`
+        (the key's owner is no longer an owner or admin of the workspace).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail:
+              code: api_key_scope_required
+              message: api key scope required
+              required_scope: discover
+              required_scopes: [discover]
+              granted_scopes: [run]
+    BuilderNotFound:
+      description: |
+        `preview_not_found`: no preview of this workspace has that id. A build job that is not yours or does not exist
+        answers `Unknown build`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail:
+              code: preview_not_found
+              message: preview not found
+    PreviewExpired:
+      description: '`preview_expired`: the draft is past its lifetime. Start a new preview.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail:
+              code: preview_expired
+              message: preview expired
+    BuilderUnprocessable:
+      description: |
+        The request is not accepted before anything is created. `detail.code` names the first invalid field:
+        `invalid_source_url` (a missing or over-long `url`, or a body with an unknown key), `invalid_page_kind`,
+        `invalid_country`, `invalid_want`, or a URL the service will not read (for example a private address).
+        On `createBuild`, `automatic_build_unavailable` means the inspection offers nothing the router can build.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail:
+              code: invalid_source_url
+              message: invalid source url
+    PreviewLimited:
+      description: |
+        `preview_limit`: the workspace or network used its previews for the hour. `detail.cause` names the check
+        (`owner_hourly`, `network_hourly`, ...), `detail.limit` and `detail.window_seconds` the count and window.
+        `Retry-After` says when a preview frees up. Nothing was created: wait, then send the same request again.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail:
+              code: preview_limit
+              message: This workspace has used its previews for the hour. Try again later.
+              cause: owner_hourly
+              limit: 20
+              window_seconds: 3600
     BadGateway:
       description: A gateway or upstream failure. Without a failed-run marker the run may have started; keep the key and read the result.
       content:
@@ -2640,3 +3050,237 @@ components:
         inflight_run_id:
           type: [string, 'null']
       required: [schedule_id, deleted]
+    BuilderPreviewRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          maxLength: 2048
+          description: The public page to turn into an API (a listing, a careers page, a catalog page, a site's home page).
+        want:
+          type: string
+          maxLength: 120
+          description: The records you want, in your own words ("faculty profiles", "remote jobs"). Steers which pages are read when `url` is a home page; never a requirement.
+        page_kind:
+          type: string
+          enum: [item]
+          description: '`item` when `url` is one record of a kind (an item API). Left out, the page is inspected as a collection.'
+        country:
+          type: string
+          pattern: '^[A-Za-z]{2}$'
+          description: The API's market as a two-letter country code. Left out, the site's home market is used. An unsupported code answers `422` `invalid_country`.
+      required: [url]
+    BuilderDraft:
+      type: object
+      additionalProperties: true
+      description: A preview of a URL. The routes also carry fields the inspection collected (proposals, samples, the selection); only these are stable.
+      properties:
+        draft_id:
+          type: string
+          description: The handle to read the preview and to start its build with.
+        state:
+          type: string
+          description: Where the draft stands, for example `inspecting`, `inspected` or `inspection_unknown`. Read `inspection.status` and `job_id` to act.
+        url:
+          type: string
+        created_at:
+          type: number
+          description: When the draft was made, in Unix seconds.
+        expires_at:
+          type: number
+          description: When the draft expires, in Unix seconds. A later read answers `410` `preview_expired`.
+        inspection:
+          type: object
+          additionalProperties: true
+          properties:
+            status:
+              type: string
+              description: |
+                In progress: `queued`, `running`, `inspecting` (or absent). Ended: `ready`, `suggested`, `unresolved`,
+                `unsupported`, `needs_scope`, `failed`.
+            fields:
+              type: array
+              items:
+                type: string
+              description: The record fields the inspection observed, on a `ready` inspection.
+            example:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+              description: Sample records, at most two, on a `ready` inspection.
+        job_id:
+          type: [string, 'null']
+          description: The build job, once the build started.
+        failure:
+          type: [object, 'null']
+          additionalProperties: true
+          description: Why the inspection or the creation stopped. Carries `step` and `reason` (a stable code), and when known `cause` and `stage`.
+          properties:
+            step:
+              type: string
+            reason:
+              type: string
+            cause:
+              type: string
+            stage:
+              type: string
+        queue_state:
+          type: string
+          enum: [queued]
+          description: Present while the draft waits in the workspace's queue.
+        queue_position:
+          type: integer
+          minimum: 1
+          description: The place in the queue; 1 is next.
+        estimated_start_seconds:
+          type: integer
+          description: How long until the queued work starts, as an estimate.
+      required: [draft_id]
+    BuilderCreateStatus:
+      type: object
+      additionalProperties: true
+      properties:
+        state:
+          type: string
+          enum: [queued, running, started, needs_decision, idle]
+        job_id:
+          type: string
+          description: The build job, on `started` (and once the draft has one).
+        queue_position:
+          type: integer
+          minimum: 1
+        estimated_start_seconds:
+          type: integer
+        stage:
+          type: string
+          description: The step a `running` creation is on.
+        refused:
+          description: On `idle`, why the creation stopped without a job, when known.
+          oneOf:
+            - type: string
+            - type: object
+              additionalProperties: true
+      required: [state]
+    BuilderBuild:
+      type: object
+      additionalProperties: true
+      description: A build job. The route also returns the job's own request and diagnostics; only these are stable.
+      properties:
+        job_id:
+          type: string
+        state:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        source_id:
+          type: [string, 'null']
+          description: The new API, once the job succeeded. Run it with `/v1/sources/{source_id}/run`.
+        definition_version:
+          type: [string, 'null']
+          description: The version the build made, once the job succeeded.
+        error_code:
+          type: [string, 'null']
+          description: Why the job failed or was cancelled.
+        created_at:
+          type: number
+        updated_at:
+          type: number
+        attempts:
+          type: integer
+        progress:
+          type: [object, 'null']
+          additionalProperties: true
+          properties:
+            stage:
+              type: [string, 'null']
+            recorded_at:
+              type: [number, 'null']
+            steps:
+              type: array
+              description: Every stage the current attempt reached, in order, with when it began.
+              items:
+                type: object
+                additionalProperties: true
+            attempt:
+              type: integer
+            worker_status:
+              type: string
+              description: '`queued`, `active`, `lease_expired` or `terminal`.'
+        failure:
+          type: object
+          additionalProperties: true
+          description: On a `failed` job. `code` is stable; `reason` is the specific cause when the code is general.
+          properties:
+            code:
+              type: string
+            reason:
+              type: string
+            cause:
+              type: string
+        failure_guidance:
+          type: object
+          additionalProperties: true
+          description: On a `failed` job, what to do next, with a `support_reference` to quote.
+        warnings:
+          type: array
+          description: On a `succeeded` job, optional parts that did not build.
+          items:
+            type: object
+            additionalProperties: true
+        queue_position:
+          type: integer
+          minimum: 1
+          description: On a `queued` job; 1 is next.
+        estimated_start_seconds:
+          type: integer
+          description: On a `queued` job.
+      required: [job_id, state]
+    BuilderBuildResult:
+      type: object
+      additionalProperties: true
+      description: The contract of the API a build made.
+      properties:
+        source_id:
+          type: string
+        version:
+          type: string
+          description: The definition version, the same as the job's `definition_version`.
+        site_type:
+          type: string
+        fields:
+          type: array
+          items:
+            type: string
+        schema:
+          type: object
+          additionalProperties: true
+          description: A JSON Schema of one record.
+        example:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        endpoints:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              method:
+                type: string
+              path:
+                type: string
+              endpoint:
+                type: string
+        limits:
+          type: object
+          additionalProperties: true
+        first_run_input:
+          type: object
+          additionalProperties: true
+          description: Present when the API has a first run that reads one page; the input to send.
+        revision:
+          type: object
+          additionalProperties: true
+          description: Present when the build revised an existing API (`base_version`, `activated_at`, `review_path`).
+      required: [source_id, version]
