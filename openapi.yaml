@@ -2018,6 +2018,16 @@ components:
         - public_data
         - web_search
         - uncategorized
+        - marketplaces
+        - vehicles
+        - events
+        - food
+        - entertainment
+        - games
+        - sports
+        - developer_tools
+        - finance
+        - research_education
     RunStatus:
       type: string
       enum: [queued, running, finished, failed, aborted]
