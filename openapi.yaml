@@ -522,6 +522,75 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /v1/runs/{run_id}/changes:
+    get:
+      operationId: getRunChanges
+      tags: [Runs]
+      summary: Read what changed since an earlier run
+      description: |
+        What is new, changed or gone since an earlier finished run of the same API, records matched by the API's record
+        identity. By default the earlier run is the caller's newest finished run before this one with the same request;
+        `against` names another. With no earlier run the answer is a baseline (`baseline: true`, no events). Removals are
+        listed only when both runs read the source to its end (`removed_checked`; `removed_note` says why not). Nothing
+        is collected or billed, and every event is listed (nothing is capped).
+      x-scopes-any-of: [run, results]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: against
+          in: query
+          required: false
+          description: The 32-character id of an earlier run of the same API (the caller's own).
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{32}$'
+        - name: fields
+          in: query
+          required: false
+          description: Comma-separated record field paths watched for `changed` (`a.b` reads a nested one). Every field when omitted.
+          schema:
+            type: string
+        - name: 'on'
+          in: query
+          required: false
+          description: Comma-separated event types to list, from `new`, `changed`, `removed`.
+          schema:
+            type: string
+            default: new,changed,removed
+      responses:
+        '200':
+          description: The changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunChanges'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The two runs cannot be compared. `detail.code` is `run_not_finished` (a run has not finished),
+            `identity_unknown` (the API's records carry no identity field) or `identity_changed` (the record identity
+            differs between the two runs' versions).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            `detail.code` is `run_changes_query_invalid` (an unknown query parameter, or `on` outside new, changed,
+            removed), `run_changes_against_invalid` (`against` is not another run of the same API) or `fields_invalid`
+            (`fields` holds an empty or malformed path).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/runs/{run_id}/result:
     get:
       operationId: getRunResult
@@ -2644,6 +2713,107 @@ components:
         run_status:
           $ref: '#/components/schemas/RunStatus'
       required: [run_id, items, count, next_cursor, run_status]
+    RunChanges:
+      type: object
+      description: A run compared with an earlier finished run of the same API.
+      properties:
+        run_id:
+          type: string
+        against:
+          type: [string, 'null']
+          description: The earlier run compared with. Null when there is none (`baseline`).
+        source_id:
+          type: string
+        identity:
+          type: array
+          items:
+            type: string
+          description: The public paths of the record identity fields.
+        fields:
+          type: [array, 'null']
+          items:
+            type: string
+          description: The watched fields. Null when every field is watched.
+        baseline:
+          type: boolean
+          description: True when there is no earlier run; `events` is then empty.
+        removed_checked:
+          type: boolean
+          description: True when both runs read the source to its end, so `removed` events are reliable.
+        removed_note:
+          type: [string, 'null']
+          description: Why removals were not checked. Null when they were.
+        counts:
+          $ref: '#/components/schemas/RunChangeCounts'
+        fields_unseen:
+          type: array
+          items:
+            type: string
+          description: Present when `fields` was asked. Watched fields that neither run delivered.
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunChangeEvent'
+      required: [run_id, against, baseline, identity, removed_checked, counts, events]
+    RunChangeCounts:
+      type: object
+      description: |
+        Records per outcome. A baseline carries only `new`, `changed` and `removed` (all zero). Otherwise `unchanged`,
+        `unkeyed` (no identity value, left out), `duplicates` (a repeated identity, the first is kept), `before` and
+        `after` (records read in each run) are present too.
+      properties:
+        new:
+          type: integer
+        changed:
+          type: integer
+        removed:
+          type: integer
+        unchanged:
+          type: integer
+        unkeyed:
+          type: integer
+        duplicates:
+          type: integer
+        before:
+          type: integer
+        after:
+          type: integer
+      required: [new, changed, removed]
+    RunChangeEvent:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [new, changed, removed]
+        key:
+          type: object
+          additionalProperties: true
+          description: The record's identity values, by identity path.
+        title:
+          type: [string, 'null']
+        url:
+          type: [string, 'null']
+        summary:
+          type: string
+          description: 'One line, for example `Changed: Title: price 10 → 12`.'
+        changes:
+          type: array
+          description: Only on `changed`. One entry per watched field that moved.
+          items:
+            $ref: '#/components/schemas/RunFieldChange'
+        record:
+          type: object
+          additionalProperties: true
+          description: The record as the run that holds it delivered it (the earlier run's for `removed`).
+      required: [type, key, summary, record]
+    RunFieldChange:
+      type: object
+      properties:
+        field:
+          type: string
+        before: {}
+        after: {}
+      required: [field, before, after]
     Summary:
       type: object
       additionalProperties: true

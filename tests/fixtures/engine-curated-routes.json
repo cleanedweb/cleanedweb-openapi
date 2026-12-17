@@ -77,6 +77,9 @@
     "/v1/runs/{run_id}/abort": {
       "post": {}
     },
+    "/v1/runs/{run_id}/changes": {
+      "get": {}
+    },
     "/v1/runs/{run_id}/items": {
       "get": {}
     },
