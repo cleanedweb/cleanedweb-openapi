@@ -92,7 +92,8 @@
     },
     "/v1/schedules/{schedule_id}": {
       "delete": {},
-      "get": {}
+      "get": {},
+      "post": {}
     },
     "/v1/schedules/{schedule_id}/pause": {
       "post": {}
