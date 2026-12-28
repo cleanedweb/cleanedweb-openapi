@@ -2710,6 +2710,17 @@ components:
         poll_after_seconds:
           type: number
           description: Present while the run is queued or running.
+        waiting:
+          type: object
+          description: Present while a queued or running run has nothing new to show. Up to 30 seconds old.
+          properties:
+            reason:
+              type: string
+              description: '`queued`, `requeued`, `reading`, `browser` or `site_retry`; more may be added.'
+            message:
+              type: string
+              description: The reason in a sentence.
+          required: [reason, message]
         links:
           $ref: '#/components/schemas/RunLinks'
         version:
