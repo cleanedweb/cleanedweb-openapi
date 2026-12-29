@@ -518,6 +518,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/ResultsExpired'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '503':
@@ -578,6 +580,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '410':
+          $ref: '#/components/responses/ResultsExpired'
         '422':
           description: |
             `detail.code` is `run_changes_query_invalid` (an unknown query parameter, or `on` outside new, changed,
@@ -621,6 +625,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/ResultsExpired'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
         '503':
@@ -1955,6 +1961,15 @@ components:
               message: The workspace does not have enough Units for this request. Nothing was charged. Add Units in Billing and try again.
               required: '25'
               available: '3'
+    ResultsExpired:
+      description: |
+        `run_results_expired`: the run's records were deleted 14 days after it ended. The run itself still reads
+        (`GET /v1/runs/{run_id}`) and carries `results_expired_at`. A retry does not help; start a new run.
+        Records that an active schedule still compares with are kept longer.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     Conflict:
       description: |
         `usage_budget_exceeded`, `delivery_identity_conflict` (the key was reused for another request, endpoint
@@ -2707,6 +2722,9 @@ components:
           type: string
         session:
           type: string
+        results_expired_at:
+          type: string
+          description: When the run's records were deleted. Present only once they were; items, result and changes then answer `410`.
         poll_after_seconds:
           type: number
           description: Present while the run is queued or running.
