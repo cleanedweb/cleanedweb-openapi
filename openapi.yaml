@@ -2947,7 +2947,7 @@ components:
           type: integer
         already_seen:
           type: integer
-          description: On a scheduled run with `alert.skip_seen`, the records read and left out because an earlier run had them.
+          description: On a scheduled run with `alert.skip_seen` and `alert.newest_first`, the records read and left out because an earlier run had them.
     Delivery:
       type: object
       description: Present for a customer workspace run.
@@ -3541,13 +3541,17 @@ components:
         skip_seen:
           type: boolean
           description: |
-            Only with `on: [new]`. A run saves, and charges for, only records no earlier run of the schedule had;
-            `max_items` then counts the records read, and the run summary carries `already_seen`.
+            Only with `on: [new]` and together with `newest_first`; one without the other is refused
+            (`alert_watch_invalid`). A run ends at the first page with nothing new, and saves and charges for only
+            records no earlier run of the schedule had; `max_items` then counts the records read, and the run summary
+            carries `already_seen`. The first run, and the next one after `max_items` is raised, charge for every record
+            they read. Without the two, finds are the same and every run does.
         newest_first:
           type: boolean
           description: |
-            Needs `skip_seen`. Only for a list sorted newest first: a run ends at the first page with nothing new
-            (`stop_reason: scope_end`). No effect when an input holds several values.
+            Together with `skip_seen`, for one list sorted newest first: a run ends at the first page with nothing new
+            (`stop_reason: scope_end`). Refused for a schedule that reads several lists, such as an input with several
+            values (`alert_watch_lists`).
         notify_slack:
           type: string
           maxLength: 2048
