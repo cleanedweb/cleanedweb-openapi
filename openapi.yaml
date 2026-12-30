@@ -29,7 +29,7 @@ info:
     | Scope | Permits |
     | --- | --- |
     | `read` | Source connection details, versions and contracts, schedules (list, get), catalog result recovery and filters. |
-    | `run` | Start runs, read runs, items and abort, create, pause, resume and delete schedules, read a catalog run's result by key. |
+    | `run` | Start runs, read runs, items and abort, create, pause, resume and delete schedules, test a schedule alert, read a catalog run's result by key. |
     | `results` | Read run results (`/v1/runs/{run_id}/result`, `/v1/sources/{source_id}/runs/{run_id}`) and run lists. |
     | `discover` | Creation scope: start and read previews (`/api/builder/previews`). Needed with `build` to start a build. |
     | `build` | Creation scope: read build jobs and their results (`/api/builder/builds`), and, with `discover`, start the build of a preview. |
@@ -1121,6 +1121,52 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/schedules/test:
+    post:
+      operationId: testScheduleAlert
+      tags: [Schedules]
+      summary: Send a test alert
+      description: |
+        Posts one message, marked as a test, where an alert would go, and says whether it arrived. It starts no run and
+        costs nothing. `notify_slack` tries a link before or without a schedule. `schedule_id` tries that schedule's Slack
+        link and `notify_url`; with `notify_slack` also given, only that link is tried. A test sent to
+        `notify_url` looks like a real delivery with sample records, plus `"test": true`. A destination that works again
+        gets the messages that waited for it. A workspace can send 10 a minute.
+      x-scopes-any-of: [run]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleTest'
+            example:
+              notify_slack: https://hooks.slack.com/services/T000/B000/XXXX
+      responses:
+        '200':
+          description: The test was tried. Check `delivered`; a destination that refused it is still a `200`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleTestResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          description: '`schedule_test_too_many` (more than 10 tests in a minute) or `engine_request_limited`. Wait `Retry-After` seconds.'
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
   /v1/schedules/{schedule_id}:
@@ -2899,6 +2945,9 @@ components:
           description: A run does not establish full-catalog coverage; the generated contract reports `false`.
         records:
           type: integer
+        already_seen:
+          type: integer
+          description: On a scheduled run with `alert.skip_seen`, the records read and left out because an earlier run had them.
     Delivery:
       type: object
       description: Present for a customer workspace run.
@@ -3264,12 +3313,7 @@ components:
           maximum: 6
           description: With `at_utc` and `week`, the day, 0 Monday to 6 Sunday. Default Monday.
         alert:
-          type: object
-          additionalProperties: true
-          description: |
-            Checks each run. A condition `{field, op, value}` (`op` is `lt`, `lte`, `gt`, `gte`, `eq` or `ne`), or
-            changes since the previous run `{on: [new, changed, removed], fields}` (`changed` needs `fields`). Each
-            takes an https `notify_url`, signed with the secret this answer returns once, or `notify_email: true`.
+          $ref: '#/components/schemas/ScheduleAlert'
         run_now:
           type: boolean
           description: Also run once at the next tick, not only from the next slot.
@@ -3362,9 +3406,10 @@ components:
           minLength: 1
           maxLength: 200
         alert:
-          type: [object, 'null']
-          additionalProperties: true
-          description: Replaces the schedule's alert, as in `ScheduleCreate`.
+          oneOf:
+            - $ref: '#/components/schemas/ScheduleAlert'
+            - type: 'null'
+          description: Replaces the schedule's alert, as in `ScheduleCreate`; `null` removes it. A masked `notify_slack` sent back keeps the saved link.
     Schedule:
       type: object
       additionalProperties: true
@@ -3445,7 +3490,139 @@ components:
           description: On a pause answer, the run a ticker was already starting.
         replayed:
           type: boolean
+        alert:
+          type: object
+          additionalProperties: true
+          description: The saved alert. `notify_slack` is masked. The answer that sets a new `notify_url` also holds `secret`, once.
+        last_alert:
+          type: object
+          additionalProperties: true
+          description: |
+            What the last finished run's alert found. A condition alert lists `matches` (`index`, `title` when the record
+            has one, `url`, `value`); a changes alert lists `events`. `slack_delivery` and `delivery` say how that run's
+            Slack and webhook messages went.
+        delivery_problems:
+          type: array
+          description: Destinations that are not taking messages now. Absent when there is none.
+          items:
+            $ref: '#/components/schemas/ScheduleDeliveryProblem'
       required: [schedule_id, state, cadence]
+    ScheduleAlert:
+      type: object
+      additionalProperties: true
+      description: |
+        Checks each run. A condition `{field, op, value}`, or changes since the previous run `{on, fields}`
+        (`changed` needs `fields`; the first run is the baseline). Tell people with `notify_slack`, `notify_url`
+        or `notify_email`. An undelivered Slack or webhook message is retried for 3 days. A webhook message can arrive
+        more than once; its `X-CleanedWeb-Delivery` header is the same every time.
+      properties:
+        field:
+          type: string
+        op:
+          type: string
+          enum: [lt, lte, gt, gte, eq, ne]
+        value:
+          type: [number, string]
+        currency:
+          type: string
+          description: ISO 4217 code; needs `currency_field`. Condition alerts only.
+        currency_field:
+          type: string
+        'on':
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [new, changed, removed]
+        fields:
+          type: array
+          items:
+            type: string
+        skip_seen:
+          type: boolean
+          description: |
+            Only with `on: [new]`. A run saves, and charges for, only records no earlier run of the schedule had;
+            `max_items` then counts the records read, and the run summary carries `already_seen`.
+        newest_first:
+          type: boolean
+          description: |
+            Needs `skip_seen`. Only for a list sorted newest first: a run ends at the first page with nothing new
+            (`stop_reason: scope_end`). No effect when an input holds several values.
+        notify_slack:
+          type: string
+          maxLength: 2048
+          description: |
+            A Slack incoming webhook link (`https://hooks.slack.com/services/...`). Finds are posted to its channel.
+            Changes alerts also post "Now watching" after the baseline run. Either form posts "Stopped watching" when the
+            schedule pauses itself. Schedules show the link masked. A Slack link given as `notify_url` is saved here.
+        notify_url:
+          type: string
+          description: An https address that receives a POST, signed with the secret.
+        notify_email:
+          type: boolean
+    ScheduleDeliveryProblem:
+      type: object
+      additionalProperties: true
+      properties:
+        destination:
+          type: string
+          enum: [notify_slack, notify_url]
+        since:
+          type: string
+        error:
+          type: [string, 'null']
+        message:
+          type: string
+          description: What is wrong, in plain words.
+        refused:
+          type: boolean
+          description: True when retrying will not help until the destination is fixed or replaced.
+        waiting:
+          type: integer
+          description: Messages not yet sent.
+        next_attempt_at:
+          type: [string, 'null']
+      required: [destination, since, message, refused, waiting]
+    ScheduleTest:
+      type: object
+      description: Give `notify_slack`, or the `schedule_id` of a schedule whose alert posts to Slack or to `notify_url`.
+      additionalProperties: false
+      properties:
+        notify_slack:
+          type: string
+          maxLength: 2048
+        schedule_id:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+        run_id:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+          description: Show records of this finished run. Default is the schedule's last run.
+    ScheduleTestResult:
+      type: object
+      additionalProperties: true
+      properties:
+        delivered:
+          type: boolean
+          description: True when every destination tried took the message.
+        records_shown:
+          type: integer
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              destination:
+                type: string
+                enum: [notify_slack, notify_url]
+              status:
+                type: string
+                enum: [delivered, failed]
+              message:
+                type: string
+            required: [destination, status, message]
+      required: [delivered, records_shown, results]
     ScheduleList:
       type: object
       properties:
@@ -3456,6 +3633,13 @@ components:
         limit:
           type: integer
           description: The most schedules a workspace holds.
+        alert_channels:
+          type: array
+          items:
+            type: string
+          description: >-
+            The `alert` fields that can send a message, such as `notify_slack`, `notify_email`
+            and `notify_url`. Empty when alerts are off.
       required: [schedules]
     ScheduleDeleted:
       type: object

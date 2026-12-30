@@ -90,6 +90,9 @@
       "get": {},
       "post": {}
     },
+    "/v1/schedules/test": {
+      "post": {}
+    },
     "/v1/schedules/{schedule_id}": {
       "delete": {},
       "get": {},
